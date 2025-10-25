@@ -1,3 +1,8 @@
+import {
+  Biome,
+  type Diagnostic,
+  type FormatResult,
+} from '@biomejs/js-api/nodejs';
 import { types } from 'node:util';
 import type { BuiltInParserName, Options, RequiredOptions } from 'prettier';
 import { format } from 'prettier';
@@ -231,6 +236,9 @@ export class PugPrinter {
   private readonly classLiteralToAttribute: string[] = [];
   private readonly classLiteralAfterAttributes: string[] = [];
 
+  private readonly biome: Biome;
+  private readonly projectKey: number;
+
   /**
    * Constructs a new pug printer.
    *
@@ -279,6 +287,39 @@ export class PugPrinter {
       tabWidth: options.pugTabWidth ?? options.tabWidth,
       bracketSameLine: options.pugBracketSameLine ?? options.bracketSameLine,
     };
+
+    this.biome = new Biome();
+
+    const { projectKey } = this.biome.openProject('/');
+
+    this.projectKey = projectKey;
+
+    this.biome.applyConfiguration(this.projectKey, {
+      formatter: {
+        indentStyle: this.codeInterpolationOptions.useTabs ? 'tab' : 'space',
+        indentWidth: this.codeInterpolationOptions.tabWidth,
+        lineWidth: Math.min(
+          Math.max(1, this.codeInterpolationOptions.printWidth),
+          320,
+        ),
+        lineEnding: this.codeInterpolationOptions.endOfLine,
+        bracketSpacing: this.codeInterpolationOptions.bracketSpacing,
+        bracketSameLine: this.codeInterpolationOptions.bracketSameLine,
+      },
+      javascript: {
+        formatter: {
+          quoteStyle: this.codeInterpolationOptions.singleQuote
+            ? 'single'
+            : 'double',
+          semicolons: this.codeInterpolationOptions.semi
+            ? 'always'
+            : 'asNeeded',
+          arrowParentheses: this.codeInterpolationOptions.arrowParens
+            ? 'always'
+            : 'asNeeded',
+        },
+      },
+    });
   }
 
   // ##     ## ######## ##       ########  ######## ########   ######
@@ -2183,21 +2224,27 @@ export class PugPrinter {
     return `${this.computedIndent}:${token.val}`;
   }
 
+  // eslint-disable-next-line @typescript-eslint/require-await
   private async call(token: CallToken): Promise<string> {
     let result: string = `${this.computedIndent}+${token.val}`;
-    let args: string | null = token.args;
-    if (args) {
-      args = args.trim().replaceAll(/\s\s+/g, ' ');
-      // Place an x at the beginning to preserve brackets,
-      // then remove the x after format.
-      args = await format(`x(${args})`, {
-        parser: 'babel',
-        ...this.codeInterpolationOptions,
-        semi: false,
-      });
-      args = args.trim().slice(1);
 
-      result += args;
+    if (token.args !== null && token.args.length > 0) {
+      const formatted: FormatResult<Diagnostic> = this.biome.formatContent(
+        this.projectKey,
+        `x(${token.args})`,
+        {
+          filePath: 'example.js',
+        },
+      );
+
+      const lines: string[] = formatted.content.trim().slice(2, -2).split('\n');
+
+      const args: string = lines
+        .map((line) => this.computedIndent + line)
+        .join('\n')
+        .trim();
+
+      result += `(${args})`;
     }
 
     this.currentLineLength += result.length;
@@ -2206,20 +2253,30 @@ export class PugPrinter {
     return result;
   }
 
+  // eslint-disable-next-line @typescript-eslint/require-await
   private async mixin(token: MixinToken): Promise<string> {
     let result: string = `${this.computedIndent}mixin ${token.val}`;
-    let args: string | null = token.args;
-    if (args) {
-      args = args.trim().replaceAll(/\s\s+/g, ' ');
 
-      // Let args act as args of js function during format.
-      args = await format(`function x(${args}) {}`, {
-        parser: 'babel',
-        ...this.codeInterpolationOptions,
-      });
-      args = args.trim().slice(10, -3);
+    if (token.args !== null && token.args.length > 0) {
+      const formatted: FormatResult<Diagnostic> = this.biome.formatContent(
+        this.projectKey,
+        `function x(${token.args}) {}`,
+        {
+          filePath: 'example.js',
+        },
+      );
 
-      result += args;
+      const lines: string[] = formatted.content
+        .trim()
+        .slice(11, -4)
+        .split('\n');
+
+      const args: string = lines
+        .map((line) => this.computedIndent + line)
+        .join('\n')
+        .trim();
+
+      result += `(${args})`;
     }
 
     return result;
